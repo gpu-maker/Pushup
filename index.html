@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Push-up counter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Counts your push-ups with your phone's camera. Video never leaves the device.">
+<!-- Privacy lock: the page may only connect to these two hosts, and only to download the tracker.
+     The browser blocks everything else, including MediaPipe's own usage statistics. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com">
+<meta name="theme-color" content="#0b0c0f">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Push-ups">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0c0f'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23ff6a1a' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#08090c; --ink:#f7f5f0; --dim:#a9acb6; --raise:#1b1d25;
+  --go:#ff6a1a; --heat:rgb(46,140,255); --deep:rgb(8,46,130); --power:.2; --ar:1.3333; --cut:30px;
+  --display:"Barlow Condensed Set","HelveticaNeue-CondensedBlack","Avenir Next Condensed","Roboto Condensed","Arial Narrow",Impact,sans-serif;
+  --pt:env(safe-area-inset-top,0px); --pr:env(safe-area-inset-right,0px);
+  --pb:env(safe-area-inset-bottom,0px); --pl:env(safe-area-inset-left,0px);
+}
+*{box-sizing:border-box;min-width:0;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+
+/* Every control and gauge leans the same way */
+button,a.btn{position:relative;isolation:isolate;font:800 italic 27px/1 var(--display);color:var(--ink);background:none;border:0;min-height:58px;padding:0 24px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;transition:transform .12s}
+button::before,a.btn::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--raise);transform:skewX(-10deg);border-radius:5px}
+button:active,a.btn:active{transform:scale(.95)}
+button:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:4px}
+button:disabled{cursor:progress}
+button.icon{width:60px;padding:0;flex:none}
+button svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.segs{display:flex;gap:5px;transform:skewX(-20deg);margin:0 4px}
+.segs i{flex:1;height:14px;border-radius:2px;background:#262933}
+.segs i.on{background:var(--c,var(--heat))}
+
+/* ---------- Live screen ---------- */
+#app{position:fixed;inset:0;height:100vh;height:100dvh;overflow:hidden;background:var(--bg)}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+#live{position:absolute;inset:0;display:flex;flex-direction:column}
+#stage{position:relative;z-index:1;flex:none;overflow:hidden;background:var(--heat);width:100%;height:50vh;height:min(calc(100vw / var(--ar)),51dvh);margin-bottom:calc(var(--cut) * -.6);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut)),0 100%)}
+#view{position:absolute;inset:0;overflow:hidden;background:#000;clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut) - 7px),0 calc(100% - 7px))}
+#video{position:absolute;left:0;width:100%;height:auto;display:block}
+#video.mirror{transform:scaleX(-1)}
+#shade{position:absolute;inset:0;background:linear-gradient(#08090cb0,#08090c00 38%,#08090c00 72%,#08090c80)}
+/* Corner brackets snap inward and light up when you are locked in position */
+.lock{position:absolute;width:34px;height:34px;border:4px solid #ffffff70;transition:transform .28s cubic-bezier(.2,1.6,.4,1),border-color .2s}
+.lock:nth-of-type(1){left:12px;top:calc(12px + var(--pt));border-right:0;border-bottom:0}
+.lock:nth-of-type(2){right:12px;top:calc(12px + var(--pt));border-left:0;border-bottom:0}
+.lock:nth-of-type(3){right:12px;bottom:calc(var(--cut) + 18px);border-left:0;border-top:0}
+.lock:nth-of-type(4){left:12px;bottom:calc(var(--cut) + 18px);border-right:0;border-top:0}
+.locked .lock{border-color:var(--heat)}
+.locked .lock:nth-of-type(1){transform:translate(8px,8px)}
+.locked .lock:nth-of-type(2){transform:translate(-8px,8px)}
+.locked .lock:nth-of-type(3){transform:translate(-8px,-8px)}
+.locked .lock:nth-of-type(4){transform:translate(8px,-8px)}
+#cuebox{position:absolute;z-index:4;left:calc(30px + var(--pl));right:20px;top:calc(28px + var(--pt));display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+#cue{position:relative;isolation:isolate;font:800 italic clamp(42px,12vmin,80px)/1 var(--display);color:#08090c;padding:.03em .3em .09em .24em;text-transform:uppercase;white-space:nowrap}
+#cue::before{content:"";position:absolute;inset:0;z-index:-1;background:#c9ccd6;transform:skewX(-10deg);border-radius:4px}
+#cue[data-s=down]::before{background:#fff}
+#cue[data-s=up]::before{background:var(--heat)}
+#hint{font-size:19px;font-weight:700;min-height:1.4em;text-shadow:0 1px 3px #000,0 0 10px #000}
+#panel{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;gap:11px;padding:calc(var(--cut) * .6 + 4px) calc(18px + var(--pr)) calc(14px + var(--pb)) calc(18px + var(--pl));background:repeating-linear-gradient(110deg,#ffffff09 0 2px,#ffffff00 2px 13px)}
+#aura{position:absolute;inset:0;background:radial-gradient(ellipse 75% 62% at 50% 46%,var(--heat),#0000);opacity:calc(.13 + .3 * var(--power));transition:opacity .5s;pointer-events:none}
+#day{display:flex;justify-content:flex-end;gap:18px;font-size:16px;font-weight:600;color:var(--dim);position:relative}
+#day b{color:var(--ink)}
+#countbox{flex:1;min-height:0;container-type:size;display:grid;place-items:center;position:relative;z-index:4}
+#count{font:800 italic 180px/.76 var(--display);font-size:min(120cqh,calc(172cqw / var(--digits,1)));color:var(--heat);padding-bottom:.04em;will-change:transform;font-variant-numeric:tabular-nums;text-shadow:.008em .008em 0 var(--deep),.016em .016em 0 var(--deep),.024em .024em 0 var(--deep),.032em .032em 0 var(--deep),.04em .04em 0 var(--deep)}
+#gauges{display:flex;flex-direction:column;gap:7px;flex:none;position:relative}
+#depth{height:20px;border-radius:3px;background:#262933;overflow:hidden;transform:skewX(-20deg);margin:0 5px}
+#depth i{display:block;height:100%;background:linear-gradient(90deg,var(--deep),var(--heat) 70%);transform:translateX(-100%)}
+#depth.deep i{background:#fff}
+#controls{display:flex;gap:12px;flex:none;position:relative;z-index:4;padding:0 5px}
+#finish{flex:1}
+#stamp{position:absolute;z-index:6;left:0;right:0;top:36%;text-align:center;font:800 italic min(31vw,46vh)/.8 var(--display);text-transform:uppercase;color:#fff;text-shadow:.02em .02em 0 var(--deep),.04em .04em 0 var(--deep),.055em .055em 0 var(--deep);opacity:0;pointer-events:none;white-space:nowrap}
+@media (orientation:landscape){
+  #live{flex-direction:row}
+  #stage{height:100%;width:60vw;width:min(calc(100dvh * var(--ar)),61vw);margin:0 calc(var(--cut) * -.6) 0 0;clip-path:polygon(0 0,100% 0,calc(100% - var(--cut)) 100%,0 100%)}
+  #view{clip-path:polygon(0 0,calc(100% - 7px) 0,calc(100% - var(--cut) - 7px) 100%,0 100%)}
+  .lock:nth-of-type(1),.lock:nth-of-type(4){left:calc(12px + var(--pl))}
+  .lock:nth-of-type(2){right:26px}
+  .lock:nth-of-type(3){right:calc(var(--cut) + 22px);bottom:14px}
+  .lock:nth-of-type(4){bottom:14px}
+  #panel{padding-top:calc(14px + var(--pt));padding-left:calc(var(--cut) * .6 + 12px)}
+  #stamp{top:42%;right:42%;font-size:min(15vw,44vh)}
+}
+
+/* ---------- Start screen ---------- */
+#home{position:absolute;inset:0;z-index:7;background:var(--bg);overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column}
+#hero{position:relative;flex:1 0 clamp(210px,40dvh,420px);overflow:hidden;clip-path:polygon(0 0,100% 0,100% calc(100% - 38px),0 100%);background:#120a0a}
+#pic{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
+#home:has(#error:not([hidden])) #hero{flex-basis:170px}
+.wave{transform-origin:262px 150px;animation:wave 3s linear infinite}
+.wave:nth-of-type(2){animation-delay:-1s}.wave:nth-of-type(3){animation-delay:-2s}
+@keyframes wave{from{transform:scale(.25);opacity:1}to{transform:scale(1.7);opacity:0}}
+h1{position:absolute;left:calc(18px + var(--pl));top:calc(14px + var(--pt));font:800 italic clamp(40px,13.4vw,110px)/.8 var(--display);text-transform:uppercase;white-space:nowrap;text-shadow:.02em .02em 0 #08090c,.035em .035em 0 #08090c}
+h1 br{display:none}
+#setTotal{position:absolute;left:0;right:0;bottom:30px;text-align:center;font:800 italic min(56vw,30dvh,300px)/.8 var(--display);color:#fff;text-shadow:.012em .012em 0 var(--deep),.024em .024em 0 var(--deep),.036em .036em 0 var(--deep),.048em .048em 0 var(--deep)}
+#side{flex:0 0 auto;display:flex;flex-direction:column;gap:13px;padding:6px calc(20px + var(--pr)) calc(18px + var(--pb)) calc(20px + var(--pl))}
+#stats{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:10px;align-items:end}
+#stats dt{white-space:nowrap}
+#stats div{display:flex;flex-direction:column}
+#stats dt{order:2;color:var(--dim);font-size:15px}
+#stats dd{font:800 italic 58px/.86 var(--display)}
+#stats div:first-child dd{font-size:92px;color:var(--go);text-shadow:.02em .02em 0 #7a2200,.04em .04em 0 #7a2200}
+#streakmsg{font-weight:700;font-size:18px;margin-bottom:9px}
+#goal{--c:var(--go)}
+#setNote{font-size:16px;color:var(--dim)}
+#setNote b{color:var(--ink)}
+#go{display:flex;gap:14px;padding:2px 7px}
+#start,#secure{flex:1;color:#1a0800;font-size:44px;min-height:76px;text-transform:uppercase;overflow:visible}
+#start::before,#secure::before{background:linear-gradient(100deg,#ff4a0a,#ff8a1f 55%,#ffc861)}
+#start:disabled{font-size:26px}
+#go .icon{min-height:76px}
+#error{background:#ffd9cc;color:#2b0b00;border-radius:6px;padding:13px 16px;font-size:16px}
+#error h2{font:800 italic 30px/1.05 var(--display);margin-bottom:4px;text-transform:uppercase}
+.how{color:var(--dim);font-size:15px}
+.private{font-size:15px;font-weight:600}
+@media (orientation:landscape) and (min-width:620px){
+  #home{flex-direction:row}
+  #hero{flex:1 1 54%;min-height:100%;clip-path:polygon(0 0,100% 0,calc(100% - 60px) 100%,0 100%)}
+  #side{flex:1 1 46%;max-width:620px;justify-content:center;margin:auto 0;padding:14px calc(26px + var(--pr)) 14px 4px;gap:10px}
+  #setTotal{font-size:min(28vw,62dvh);bottom:8%}
+  h1{font-size:clamp(52px,17dvh,120px)}h1 br{display:inline}
+}
+@media (orientation:landscape) and (max-height:430px){
+  #stats div:first-child dd{font-size:66px}#stats dd{font-size:48px}
+  #start,#go .icon{min-height:62px}
+}
+@media (prefers-reduced-motion:reduce){.wave{animation:none;opacity:.5}.lock,#aura,button{transition:none}}
+</style>
+<style>/* Barlow Condensed ExtraBold Italic, basic Latin only. SIL Open Font License 1.1, (c) 2017 The Barlow Project Authors. */
+@font-face{font-family:"Barlow Condensed Set";font-weight:800;font-style:italic;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <main id="live" inert>
+    <div id="stage">
+      <div id="view">
+        <video id="video" playsinline muted autoplay disablepictureinpicture aria-label="Live camera view"></video>
+        <div id="shade"></div>
+        <i class="lock"></i><i class="lock"></i><i class="lock"></i><i class="lock"></i>
+      </div>
+      <div id="cuebox"><p id="cue" role="status">Get in position</p><p id="hint"></p></div>
+    </div>
+    <div id="panel">
+      <div id="aura"></div>
+      <p id="day"><span id="dayTotal"></span><span id="dayStreak"></span></p>
+      <div id="countbox"><div id="count" aria-label="Push-ups this set">0</div></div>
+      <div id="gauges" aria-hidden="true">
+        <div id="depth"><i id="depthfill"></i></div>
+        <div id="charge" class="segs"></div>
+      </div>
+      <div id="controls">
+        <button id="finish" type="button">Finish set</button>
+        <button id="flip" class="icon" type="button" aria-label="Switch camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9a8.5 8.5 0 0 1 15-2.5M20 15A8.5 8.5 0 0 1 5 17.500M19.500 2.500v4.500H15M4.500 21.500V17H9"/><circle cx="12" cy="12" r="2.600"/></svg></button>
+        <button class="icon mute" type="button"></button>
+      </div>
+    </div>
+  </main>
+
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="stamp" aria-hidden="true"></div>
+
+  <section id="home">
+    <div id="hero">
+      <svg id="pic" viewBox="0 0 400 300" preserveAspectRatio="xMidYMax meet" role="img" aria-label="A person doing a push-up with a shockwave bursting from their chest">
+        <defs>
+          <radialGradient id="blast"><stop offset="0" stop-color="#fff"/><stop offset=".13" stop-color="#ffeec4"/><stop offset=".3" stop-color="#ff9a2e"/><stop offset=".55" stop-color="#d63a08" stop-opacity=".8"/><stop offset="1" stop-color="#3a0c08" stop-opacity="0"/></radialGradient>
+          <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b0b08"/><stop offset="1" stop-color="#08090c"/></linearGradient>
+          <g id="arm"><path d="M262 146C257 160 250 176 251 191C253 206 262 219 265 231L264 239H301C300 232 288 229 281 227C277 213 273 203 272 192C277 180 286 168 288 153Z"/></g>
+          <g id="man">
+            <path d="M258 131C281 126 295 142 289 162C282 179 264 183 247 186C222 191 201 201 181 205C164 207 155 195 160 182C165 171 178 167 192 161C216 151 236 134 258 131Z"/>
+            <path d="M168 178C150 183 128 195 107 204C90 211 73 214 60 219L48 217L43 239H61C67 233 84 231 104 227C131 222 158 214 181 204Z"/>
+            <path d="M276 134L300 122L309 143L288 157Z"/><ellipse cx="311" cy="127" rx="15" ry="19" transform="rotate(38 311 127)"/>
+          </g>
+        </defs>
+        <circle id="glow" cx="262" cy="150" r="280" fill="url(#blast)"/>
+        <g fill="none" stroke="#ffd9a0" stroke-width="5"><circle class="wave" cx="262" cy="150" r="120"/><circle class="wave" cx="262" cy="150" r="120"/><circle class="wave" cx="262" cy="150" r="120"/></g>
+        <g id="streaks" stroke="#fff1d0" stroke-linecap="round"></g>
+        <path d="M-900 238H1300V400H-900Z" fill="url(#ground)"/>
+        <ellipse cx="262" cy="240" rx="170" ry="13" fill="#ff7a1f" opacity=".55"/>
+        <g id="athlete">
+          <g transform="translate(26 -2)"><use href="#arm" fill="#4a1a0c"/></g>
+          <g fill="#ffb95e" stroke="#ffb95e" stroke-width="4.500" stroke-linejoin="round"><use href="#man"/><use href="#arm"/></g>
+          <g fill="#0b0a0d"><use href="#man"/><use href="#arm"/></g>
+          <path d="M262 150C257 163 254 177 254 190C256 204 264 218 268 231" fill="none" stroke="#ff8a2e" stroke-width="2.500" stroke-linecap="round"/>
+        </g>
+      </svg>
+      <h1 id="title">Push-up <br>counter</h1>
+      <strong id="setTotal" hidden>0</strong>
+    </div>
+    <div id="side">
+      <p id="setNote" hidden></p>
+      <dl id="stats">
+        <div><dt>Day streak</dt><dd id="sStreak">0</dd></div>
+        <div><dt>Best streak</dt><dd id="sBest">0</dd></div>
+        <div><dt>Today</dt><dd id="sToday">0</dd></div>
+      </dl>
+      <div><p id="streakmsg"></p><div id="goal" class="segs" aria-hidden="true"></div></div>
+      <div id="error" role="alert" hidden><h2 id="errTitle"></h2><p id="errFix"></p></div>
+      <div id="go">
+        <button id="start" type="button">Start</button>
+        <a id="secure" class="btn" hidden>Open secure page</a>
+        <button class="icon mute" type="button"></button>
+      </div>
+      <p class="private">Video never leaves this device. It’s analyzed here, never recorded or uploaded.</p>
+      <p class="how">Lean your phone on the floor a few feet away, side-on, so it sees you from shoulders to ankles.</p>
+      <noscript><p>This page needs JavaScript turned on.</p></noscript>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   SETTINGS: change these if it miscounts. Angles are in degrees.
+   ===================================================================== */
+const DOWN_ANGLE = 90;            // elbow must bend BELOW this to reach the bottom
+const UP_ANGLE = 155;             // elbow must straighten PAST this to finish the rep
+const MIN_REP_MS = 500;           // reps faster than this are ignored
+const SMOOTH_FRAMES = 3;          // camera frames averaged to steady the elbow angle
+const DAILY_GOAL = 10;            // push-ups needed for a day to count toward the streak
+
+const MIN_VISIBILITY = 0.5;       // 0 to 1: how sure the tracker must be about each joint
+const BODY_STRAIGHT_ANGLE = 145;  // shoulder-hip-ankle angle must be at least this (180 = dead straight)
+const BODY_MAX_TILT = 45;         // body may slope at most this much from horizontal
+const POSITION_HOLD_MS = 300;     // hold the position this long before counting begins
+const POSITION_GRACE_MS = 600;    // tracking may drop out this long without losing the rep
+
+const ORANGE_AT_REP = 10;         // effects turn from blue to orange here
+const WHITE_AT_REP = 20;          // effects turn white-hot here
+const BIG_BLAST_EVERY = 10;       // every Nth rep gets the big blast
+
+const MAX_TRACKING_FPS = 30;      // tracking slows itself below this on slower phones
+const LOAD_TIMEOUT_MS = 120000;   // give up on downloading the tracker after this
+
+const MP_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0";
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const STORE_KEY = "pushup-counter-v1";
+const MUTE_KEY = "pushup-counter-muted";
+
+const $ = id => document.getElementById(id);
+const app = $("app"), video = $("video"), stage = $("stage"), canvas = $("fx"), ctx = canvas.getContext("2d");
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function fillSegments(el, total, lit) {
+  while (el.children.length < total) el.append(document.createElement("i"));
+  [...el.children].forEach((c, i) => c.classList.toggle("on", i < lit));
+}
+const setText = (el, s) => { s = String(s); if (el.textContent !== s) el.textContent = s; };
+
+/* =====================================================================
+   STREAK: local calendar days, saved in localStorage
+   ===================================================================== */
+const pad = n => String(n).padStart(2, "0");
+function dayKey(offset = 0) {              // local date, never UTC; safe across clock changes
+  const n = new Date(), d = new Date(n.getFullYear(), n.getMonth(), n.getDate() + offset);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+let memory = null;                         // used only if the browser refuses to store anything
+function loadLog() {
+  let raw = memory;
+  try { raw = localStorage.getItem(STORE_KEY) ?? memory; } catch {}
+  let o = null;
+  try { o = JSON.parse(raw); } catch {}
+  const num = v => Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  const date = v => /^\d{4}-\d\d-\d\d$/.test(v) ? v : "";
+  const log = { day: date(o?.day), count: num(o?.count), streak: num(o?.streak), best: num(o?.best), lastDone: date(o?.lastDone) };
+  if (log.day !== dayKey()) { log.day = dayKey(); log.count = 0; }            // a new day began
+  if (!log.lastDone || log.lastDone < dayKey(-1)) log.streak = 0;             // missed a whole day
+  return log;
+}
+function saveRep() {
+  const log = loadLog(), today = dayKey();
+  log.count++;
+  if (log.count >= DAILY_GOAL && log.lastDone < today) {
+    log.streak++;                          // loadLog() already zeroed it if yesterday was missed
+    log.lastDone = today;
+    log.best = Math.max(log.best, log.streak);
+  }
+  memory = JSON.stringify(log);
+  try { localStorage.setItem(STORE_KEY, memory); } catch {}
+  showLog();
+}
+let shownDay = "";
+function showLog() {
+  const log = loadLog(), left = DAILY_GOAL - log.count, done = log.lastDone >= log.day || left <= 0;
+  shownDay = log.day;
+  setText($("sStreak"), log.streak); setText($("sBest"), log.best); setText($("sToday"), log.count);
+  const more = `${left} more`;
+  setText($("streakmsg"), done ? "Today is done. Your streak is safe."
+    : log.streak ? `${more} today to save your streak.` : `${more} today to start a streak.`);
+  const cells = Math.min(DAILY_GOAL, 20);
+  fillSegments($("goal"), cells, done ? cells : Math.floor(log.count / DAILY_GOAL * cells));
+  $("dayTotal").innerHTML = `Today <b>${log.count}</b>`;
+  $("dayStreak").innerHTML = done || !log.streak ? `Streak <b>${log.streak}</b>` : `<b>${left}</b> to save streak of <b>${log.streak}</b>`;
+}
+setInterval(() => { if (dayKey() !== shownDay) showLog(); }, 5000);           // midnight passed
+addEventListener("storage", showLog);
+
+/* =====================================================================
+   COUNTING
+   ===================================================================== */
+const L = { nose: 0, shoulder: [11, 12], elbow: [13, 14], wrist: [15, 16], hip: [23, 24], knee: [25, 26], ankle: [27, 28] };
+const seen = p => p.visibility ?? 1;
+
+function angleAt(a, b, c) {                // angle at b, 0 to 180
+  const d = Math.abs(Math.atan2(a.y - b.y, a.x - b.x) - Math.atan2(c.y - b.y, c.x - b.x)) * 180 / Math.PI;
+  return d > 180 ? 360 - d : d;
+}
+
+// p: 33 landmarks in pixels. Returns "" when this is a push-up position, otherwise what to fix.
+function positionProblem(p, arm) {
+  const inView = i => seen(p[i]) >= MIN_VISIBILITY && p[i].inFrame;
+  const vis = s => Math.min(seen(p[L.shoulder[s]]), seen(p[L.hip[s]]), seen(p[L.ankle[s]]));
+  const s = vis(1) > vis(0) ? 1 : 0;       // body side facing the camera
+  const shoulder = p[L.shoulder[s]], hip = p[L.hip[s]], ankle = p[L.ankle[s]];
+  if (!inView(L.shoulder[s])) return "Shoulders out of view";
+  if (!inView(L.hip[s])) return "Hips out of view";
+  if (!inView(L.ankle[s])) return "Ankles out of view";
+  const tilt = Math.atan2(Math.abs(shoulder.y - ankle.y), Math.abs(shoulder.x - ankle.x)) * 180 / Math.PI;
+  if (tilt > BODY_MAX_TILT) return "Get down flat, side-on";
+  if (angleAt(shoulder, hip, ankle) < BODY_STRAIGHT_ANGLE) return "Straighten your body";
+  if (arm.visibility < MIN_VISIBILITY) return "Arm out of view";
+  // Hands belong below the shoulders. This rejects lying down and waving.
+  const torso = Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y);
+  if (p[L.wrist[arm.side]].y < p[L.shoulder[arm.side]].y - torso * 0.1) return "Hands on the floor";
+  return "";
+}
+
+function createCounter() {
+  let phase, straightAt, inSince, goodAt, side = 0, history, view;
+  // Turning points of every attempt, shown after the set to help tune the thresholds.
+  let dir, extreme, first, bottoms = [], tops = [];
+  function lose() {
+    phase = "wait"; inSince = null; history = [[], []]; dir = 0; extreme = null;
+    view = { ok: false, cue: "Get in position", hint: "", angle: null, side };
+  }
+  function trackRange(a) {
+    if (extreme === null) { extreme = first = a; return; }
+    if (dir <= 0) { if (a < extreme) extreme = a; else if (a > extreme + 25) { if (dir || first - extreme > 25) bottoms.push(extreme); dir = 1; extreme = a; } }
+    else { if (a > extreme) extreme = a; else if (a < extreme - 25) { tops.push(extreme); dir = -1; extreme = a; } }
+  }
+  lose(); goodAt = -Infinity;
+  return {
+    lose,
+    range() {
+      const mid = a => a.length ? Math.round([...a].sort((x, y) => x - y)[a.length >> 1]) : null;
+      return { bottom: mid(bottoms), top: mid(tops) };
+    },
+    // Call once per camera frame. Returns { counted, ok, cue, hint, angle, side }.
+    update(p, now) {
+      let problem = "Step into view", arm = null;
+      if (p) {
+        const vis = [0, 1].map(s => (seen(p[L.shoulder[s]]) + seen(p[L.elbow[s]]) + seen(p[L.wrist[s]])) / 3);
+        if (vis[1 - side] > vis[side] + 0.08) side = 1 - side;                // more visible arm, without flip-flopping
+        arm = { side, visibility: vis[side] };
+        problem = positionProblem(p, arm);
+      }
+      if (problem) {
+        if (now - goodAt > POSITION_GRACE_MS) { lose(); view.hint = problem; view.side = side; }
+        return { ...view, counted: false };
+      }
+      goodAt = now;
+      inSince ??= now;
+      for (const s of [0, 1]) {
+        history[s].push(angleAt(p[L.shoulder[s]], p[L.elbow[s]], p[L.wrist[s]]));
+        if (history[s].length > SMOOTH_FRAMES) history[s].shift();
+      }
+      const h = history[side], angle = h.reduce((a, b) => a + b, 0) / h.length;
+      if (now - inSince < POSITION_HOLD_MS) {
+        if (angle > UP_ANGLE) { phase = "up"; straightAt = now; }             // so a quick first rep still counts
+        view = { ok: false, cue: "Get in position", hint: "Hold it there", angle, side };
+        return { ...view, counted: false };
+      }
+      trackRange(angle);
+      let counted = false, hint = "";
+      if (angle > UP_ANGLE) {
+        if (phase === "down") {
+          if (now - straightAt >= MIN_REP_MS) counted = true; else hint = "Too fast to count";
+        }
+        phase = "up"; straightAt = now;
+      } else if (phase === "up" && angle < DOWN_ANGLE) phase = "down";
+      if (!hint && !counted && view.hint === "Too fast to count" && phase === "up") hint = view.hint;
+      view = { ok: true, cue: phase === "up" ? "Go lower" : "Push up", hint, angle, side };
+      return { ...view, counted };
+    }
+  };
+}
+
+/* =====================================================================
+   HEAT: colors for each stage of the set
+   ===================================================================== */
+const HEAT = [                             // [rep, edge color, core color, shadow color]
+  [1, [46, 140, 255], [160, 215, 255], [8, 46, 130]],
+  [ORANGE_AT_REP - 1, [70, 195, 255], [205, 240, 255], [6, 70, 150]],
+  [ORANGE_AT_REP, [255, 98, 20], [255, 196, 120], [120, 26, 0]],
+  [WHITE_AT_REP - 1, [255, 160, 40], [255, 232, 180], [165, 50, 0]],
+  [WHITE_AT_REP, [255, 236, 200], [255, 255, 255], [255, 104, 10]],
+  [WHITE_AT_REP + 20, [255, 250, 240], [255, 255, 255], [255, 120, 20]]
+];
+function heat(rep) {
+  let i = 0;
+  while (i < HEAT.length - 2 && rep >= HEAT[i + 1][0]) i++;
+  const a = HEAT[i], b = HEAT[i + 1], t = clamp((rep - a[0]) / Math.max(1, b[0] - a[0]), 0, 1);
+  const mix = k => a[k].map((v, j) => Math.round(v + (b[k][j] - v) * t)).join(",");
+  return { edge: mix(1), core: mix(2), deep: mix(3), power: clamp(rep / (WHITE_AT_REP + 5), 0, 1) };
+}
+
+/* =====================================================================
+   DRAWING: skeleton and effects share one canvas over the whole screen
+   ===================================================================== */
+let W = 0, H = 0, box = { x: 0, y: 0, w: 0, h: 0 }, stageBox = { x: 0, y: 0, w: 0, h: 0 };
+let mirrored = true, pose = null, view = null, colors = heat(1);
+let rings = [], sparks = [], glows = [], rays = [], embers = [], dirty = false;
+
+// The video always spans the full width of its area, so your whole body stays on screen.
+// Spare height is cropped mostly from the top. The skeleton uses the same rectangle, so they always line up.
+function layout() {
+  const ar = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+  document.documentElement.style.setProperty("--ar", ar.toFixed(4));
+  W = app.clientWidth; H = app.clientHeight;
+  const dpr = Math.min(devicePixelRatio || 1, 1.5);
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  stageBox = { x: stage.offsetLeft, y: stage.offsetTop, w: stage.offsetWidth, h: stage.offsetHeight };
+  const h = stageBox.w / ar, top = (stageBox.h - h) * (h > stageBox.h ? 0.7 : 0.5);
+  video.style.height = `${h}px`; video.style.top = `${top}px`;
+  box = { x: stageBox.x, y: stageBox.y + top, w: stageBox.w, h };
+  dirty = true;
+}
+new ResizeObserver(layout).observe(app);
+new ResizeObserver(layout).observe(stage);
+video.addEventListener("resize", layout);
+video.addEventListener("loadedmetadata", layout);
+
+const sx = p => box.x + (mirrored ? 1 - p.nx : p.nx) * box.w;
+const sy = p => box.y + p.ny * box.h;
+
+function drawSkeleton() {
+  if (!pose || !view) return;
+  const p = pose, on = view.ok, near = view.side, far = 1 - near;
+  const line = (ids, width, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+    let pen = false;
+    for (const i of ids) {
+      if (seen(p[i]) < 0.3) { pen = false; continue; }
+      pen ? ctx.lineTo(sx(p[i]), sy(p[i])) : ctx.moveTo(sx(p[i]), sy(p[i]));
+      pen = true;
+    }
+    ctx.stroke();
+  };
+  const u = clamp(box.w / 90, 4, 9), arm = s => [L.shoulder[s], L.elbow[s], L.wrist[s]], leg = s => [L.shoulder[s], L.hip[s], L.knee[s], L.ankle[s]];
+  ctx.save();
+  ctx.beginPath(); ctx.rect(stageBox.x, stageBox.y, stageBox.w, stageBox.h); ctx.clip();
+  ctx.lineCap = ctx.lineJoin = "round";
+  line(arm(far), u * 0.6, "rgba(255,255,255,.35)");
+  line(leg(far), u * 0.6, "rgba(255,255,255,.35)");
+  line(L.shoulder, u * 0.6, "rgba(255,255,255,.35)");
+  line(L.hip, u * 0.6, "rgba(255,255,255,.35)");
+  line(leg(near), u, on ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.55)");
+  if (on) {                                // neon: wide soft color under a bright core
+    line(leg(near), u * 3, `rgba(${colors.edge},.28)`); line(arm(near), u * 4, `rgba(${colors.edge},.35)`);
+    line(leg(near), u * 0.8, "#fff"); line(arm(near), u * 1.7, `rgb(${colors.edge})`); line(arm(near), u * 0.5, "#fff");
+  } else line(arm(near), u * 1.3, "rgba(255,255,255,.55)");
+  ctx.fillStyle = "#fff";
+  for (const i of [...leg(near), ...arm(near)]) if (seen(p[i]) >= 0.3) {
+    ctx.beginPath(); ctx.arc(sx(p[i]), sy(p[i]), u * 0.85, 0, 7); ctx.fill();
+  }
+  if (view.angle !== null) {               // live elbow angle, handy when tuning the thresholds
+    const e = p[L.elbow[near]], a = p[L.shoulder[near]], b = p[L.wrist[near]], ex = sx(e), ey = sy(e);
+    const from = Math.atan2(sy(a) - ey, sx(a) - ex), to = Math.atan2(sy(b) - ey, sx(b) - ex);
+    const sweep = ((to - from) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI, size = u * 4.2;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.arc(ex, ey, size, from, from + sweep, sweep < 0); ctx.closePath();
+    ctx.fillStyle = `rgba(${colors.edge},.4)`; ctx.fill(); ctx.fillStyle = "#fff";
+    const text = `${Math.round(view.angle)}\u00b0`;
+    ctx.font = '800 italic 26px "Barlow Condensed Set",sans-serif';
+    ctx.lineWidth = 6; ctx.strokeStyle = "#0b0c0f";
+    ctx.strokeText(text, ex + size + 6, ey + 9); ctx.fillText(text, ex + size + 6, ey + 9);
+  }
+  ctx.restore();
+}
+
+// Soft glow drawn once per color, then stamped. Far cheaper than blurring every frame.
+let sprite = null, spriteKey = "";
+function glowSprite(c) {
+  const key = c.edge + c.core;
+  if (key === spriteKey) return sprite;
+  sprite = document.createElement("canvas"); sprite.width = sprite.height = 256; spriteKey = key;
+  const g = sprite.getContext("2d"), r = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  r.addColorStop(0, `rgba(${c.core},1)`); r.addColorStop(0.25, `rgba(${c.edge},.7)`);
+  r.addColorStop(0.6, `rgba(${c.edge},.18)`); r.addColorStop(1, `rgba(${c.edge},0)`);
+  g.fillStyle = r; g.fillRect(0, 0, 256, 256);
+  return sprite;
+}
+
+function explode(x, y, rep, now) {
+  const big = rep % BIG_BLAST_EVERY === 0, c = colors, size = Math.min(W, H);
+  const img = glowSprite(c);
+  if (calm.matches) {                      // reduced motion: one soft glow that fades in place
+    glows.push({ x, y, t: now, life: big ? 1100 : 700, r: size * (big ? 0.8 : 0.45), grow: 0, img });
+    return;
+  }
+  glows.push({ x, y, t: now, life: big ? 520 : 300, r: size * (big ? 1.1 : 0.4 + 0.2 * c.power), grow: 0.35, img });
+  const reach = big ? Math.hypot(W, H) * 0.9 : size * (0.55 + 0.35 * c.power);
+  rings.push({ x, y, t: now, life: big ? 850 : 560, r: reach, w: big ? 34 : 16 + 8 * c.power, color: c.core });
+  rings.push({ x, y, t: now + 70, life: big ? 950 : 600, r: reach * 0.7, w: big ? 22 : 9, color: c.edge });
+  if (big) rings.push({ x, y, t: now + 160, life: 1000, r: reach * 0.85, w: 16, color: c.edge });
+  if (big) for (let i = 0; i < 16; i++) rays.push({ x, y, t: now, life: 620 + Math.random() * 260, a: (i + Math.random() * 0.8) / 16 * Math.PI * 2, spread: 0.03 + Math.random() * 0.07, r: Math.hypot(W, H), color: i % 3 ? c.edge : c.core });
+  const n = big ? 150 : Math.round(36 + 44 * c.power), speed = size * (big ? 2.3 : 1.35 + 0.5 * c.power);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = speed * (0.25 + 0.75 * Math.random());
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * 0.15, t: now, life: (big ? 650 : 420) + Math.random() * 450, w: 1.5 + Math.random() * (big ? 4 : 2.6), color: Math.random() < 0.5 ? c.core : c.edge });
+  }
+  if (sparks.length > 320) sparks.splice(0, sparks.length - 320);
+  const d = big ? 14 : 4 + 3 * c.power, steps = big ? 9 : 5, frames = [];
+  for (let i = 0; i < steps; i++) {
+    const k = d * (1 - i / steps);
+    frames.push({ transform: `translate(${(i % 2 ? -k : k).toFixed(1)}px,${((Math.random() * 2 - 1) * k).toFixed(1)}px)` });
+  }
+  frames.push({ transform: "none" });
+  app.animate(frames, { duration: big ? 480 : 220, easing: "linear" });
+}
+
+function drawEffects(now, dt) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter"; ctx.lineCap = "round";
+  glows = glows.filter(g => now - g.t < g.life);
+  for (const g of glows) {
+    const k = clamp((now - g.t) / g.life, 0, 1), r = g.r * (1 + g.grow * k);
+    ctx.globalAlpha = (1 - k) ** 2; ctx.drawImage(g.img, g.x - r, g.y - r, r * 2, r * 2);
+  }
+  rays = rays.filter(r => now - r.t < r.life);
+  for (const r of rays) {                  // light beams, big blasts only
+    const k = (now - r.t) / r.life, a = r.a + k * 0.25, s = r.spread * (1 - k), reach = r.r * Math.min(1, k * 5);
+    ctx.globalAlpha = 0.55 * (1 - k); ctx.fillStyle = `rgb(${r.color})`;
+    ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + Math.cos(a - s) * reach, r.y + Math.sin(a - s) * reach);
+    ctx.lineTo(r.x + Math.cos(a + s) * reach, r.y + Math.sin(a + s) * reach); ctx.fill();
+  }
+  embers = embers.filter(e => now - e.t < e.life);
+  for (const e of embers) {                // drift up once the set is on fire
+    const k = (now - e.t) / e.life;
+    e.x += (e.vx + Math.sin(k * 9 + e.w * 7) * 14) * dt; e.y += e.vy * dt;
+    ctx.globalAlpha = Math.sin(Math.PI * k) * 0.85; ctx.fillStyle = `rgb(${e.color})`;
+    ctx.fillRect(e.x, e.y, e.w, e.w * 1.8);
+  }
+  rings = rings.filter(r => now - r.t < r.life);
+  for (const r of rings) {
+    if (now < r.t) continue;
+    const k = (now - r.t) / r.life, out = 1 - (1 - k) ** 3;
+    ctx.globalAlpha = (1 - k) ** 1.5; ctx.strokeStyle = `rgb(${r.color})`; ctx.lineWidth = Math.max(0.5, r.w * (1 - k));
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r * out, 0, Math.PI * 2); ctx.stroke();
+  }
+  sparks = sparks.filter(s => now - s.t < s.life);
+  const drag = Math.exp(-2.6 * dt);
+  for (const s of sparks) {
+    s.vx *= drag; s.vy = s.vy * drag + 700 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+    ctx.globalAlpha = clamp(1.4 * (1 - (now - s.t) / s.life), 0, 1); ctx.strokeStyle = `rgb(${s.color})`; ctx.lineWidth = s.w;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 0.045, s.y - s.vy * 0.045); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function addEmbers(now) {                  // skipped on phones that need the time for tracking
+  if (reps < ORANGE_AT_REP || calm.matches || cost > 45 || embers.length > 12 + 16 * colors.power || Math.random() > 0.35) return;
+  const left = stageBox.w < W ? stageBox.w : 0;
+  embers.push({ x: left + Math.random() * (W - left), y: H + 4, vx: Math.random() * 20 - 10, vy: -(90 + Math.random() * 150), t: now, life: 1400 + Math.random() * 1500, w: 2 + Math.random() * 3, color: Math.random() < 0.4 ? colors.core : colors.deep === "255,104,10" ? "255,150,60" : colors.edge });
+}
+function stamp(rep) {                      // big word across the screen every big blast
+  const el = $("stamp");
+  el.textContent = rep === ORANGE_AT_REP ? "On fire" : rep === WHITE_AT_REP ? "White-hot" : `${rep}!`;
+  el.style.fontSize = el.textContent.length > 7 ? (W > H ? "min(12.5vw,40vh)" : "min(23vw,40vh)") : "";
+  if (calm.matches) { el.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 1100); return; }
+  el.animate([
+    { transform: "rotate(-7deg) scale(3)", opacity: 0, easing: "cubic-bezier(.5,0,1,.6)" },
+    { transform: "rotate(-7deg) scale(.94)", opacity: 1, offset: 0.16 },
+    { transform: "rotate(-7deg) scale(1)", opacity: 1, offset: 0.24 },
+    { transform: "rotate(-7deg) scale(1.05)", opacity: 1, offset: 0.72, easing: "ease-in" },
+    { transform: "rotate(-7deg) translateX(40%) scale(1.1)", opacity: 0 }
+  ], { duration: 1150 });
+}
+function slam(big) {
+  const el = $("count");
+  if (calm.matches) { el.animate([{ opacity: 0.4 }, { opacity: 1 }], 300); return; }
+  el.animate([
+    { transform: `scale(${big ? 2.6 : 1.9})`, opacity: 0.2, easing: "cubic-bezier(.5,0,1,.6)" },
+    { transform: "scale(.9)", opacity: 1, color: "#fff", offset: 0.45, easing: "ease-out" },
+    { transform: "scale(1.05)", color: "#fff", offset: 0.7 },
+    { transform: "scale(1)" }
+  ], { duration: big ? 380 : 260 });
+}
+
+/* =====================================================================
+   SOUND: all generated, no audio files
+   ===================================================================== */
+let audio = null, bus = null, noise = null, muted = false;
+try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch {}
+
+function wakeAudio() {                     // must first run inside a tap
+  try {
+    if (!audio) {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      bus = audio.createDynamicsCompressor(); bus.connect(audio.destination);
+      noise = audio.createBuffer(1, audio.sampleRate * 0.3, audio.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audio.state !== "running") audio.resume().catch(() => {});
+  } catch { audio = null; }
+}
+function tone(type, from, to, level, length, delay = 0) {
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + Math.min(length, 0.12));
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(level, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  o.connect(g).connect(bus); o.start(t); o.stop(t + length + 0.02);
+}
+function hiss(cutoff, level, length) {
+  const t = audio.currentTime, s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  s.buffer = noise; f.type = "bandpass"; f.frequency.value = cutoff; f.Q.value = 0.7;
+  g.gain.setValueAtTime(level, t); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  s.connect(f).connect(g).connect(bus); s.start(t); s.stop(t + length);
+}
+function punch(rep) {
+  if (muted) return;
+  wakeAudio();
+  if (!audio) return;
+  // Always climbs, about a semitone a rep at first, leveling off before it gets shrill.
+  const pitch = 300 * 2 ** (3 * (1 - Math.exp(-rep / 32))), big = rep % BIG_BLAST_EVERY === 0;
+  tone("sine", 210, 55, 0.9, 0.16);                          // thump
+  hiss(2600, 0.5, 0.05);                                      // snap
+  tone("triangle", pitch * 1.5, pitch, 0.6, 0.2);            // the rising note
+  if (big) {
+    tone("sine", 150, 36, 1, 0.6);
+    hiss(900, 0.6, 0.28);
+    [1.25, 1.5, 2].forEach((m, i) => tone("triangle", pitch * m, pitch * m, 0.4, 0.45, 0.07 * (i + 1)));
+  }
+}
+function showMute() {
+  for (const b of document.querySelectorAll(".mute")) {
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path d="${muted ? "M16 9.500l5 5M21 9.500l-5 5" : "M15.500 9a4.200 4.200 0 0 1 0 6M18.300 6.300a8 8 0 0 1 0 11.400"}"/></svg>`;
+    b.setAttribute("aria-label", muted ? "Turn sound on" : "Mute sound");
+  }
+}
+for (const b of document.querySelectorAll(".mute")) b.onclick = () => {
+  muted = !muted;
+  try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch {}
+  showMute();
+  if (!muted) punch(1);                    // let them hear that it's on
+};
+
+/* =====================================================================
+   ERRORS: what went wrong and how to fix it
+   ===================================================================== */
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const ERRORS = {
+  insecure: ["This page isn't secure", "Browsers only allow the camera on https:// addresses. Open the https:// version of this page. On GitHub Pages, turn on Enforce HTTPS under Settings, Pages."],
+  denied: ["Camera access is blocked", ios
+    ? "In Safari, tap the page menu beside the address, choose Website Settings, and set Camera to Allow. If that's already set, open the Settings app and allow the camera for your browser. Then tap Try again."
+    : "Tap the icon beside the web address, open Permissions, and set Camera to Allow. If that's already set, allow the camera for your browser in your device's settings. Then tap Try again."],
+  nocamera: ["No camera found", "This device doesn't seem to have a camera. Open this page on your phone, or plug in a webcam, then tap Try again."],
+  busy: ["The camera is in use", "Another app or tab is using the camera. Close it, then tap Try again."],
+  stopped: ["The camera stopped", "Your phone took the camera away, often because of a call or another app. Your push-ups are saved. Tap Try again for a new set."],
+  unsupported: ["This browser can't use the camera", "Open this page in Safari or Chrome directly, not inside another app such as Instagram or Facebook."],
+  model: ["The tracker didn't load", "It downloads from the internet each time your browser hasn't kept a copy. Check your connection, turn off any content blocker for this page, then tap Try again."],
+  tracking: ["Tracking stopped working", "Close other tabs and apps to free up memory, reload this page, then start again. If it keeps happening, update your browser."],
+  graphics: ["Graphics acceleration is off", "The tracker needs WebGL. Turn on hardware or graphics acceleration in your browser's settings, or update your browser, then reload this page."],
+  unknown: ["The camera didn't start", "Reload the page and try again. If it still fails, restart your browser."]
+};
+class AppError extends Error { constructor(kind, cause) { super(kind); this.kind = kind; this.cause = cause; } }
+function cameraError(e) {
+  const kind = { NotAllowedError: "denied", PermissionDeniedError: "denied", SecurityError: "denied", NotFoundError: "nocamera", DevicesNotFoundError: "nocamera", OverconstrainedError: "nocamera", NotReadableError: "busy", TrackStartError: "busy", AbortError: "busy" }[e?.name];
+  return new AppError(kind || "unknown", e);
+}
+function showError(e) {
+  let kind = e instanceof AppError ? e.kind : "unknown";
+  if (kind === "tracking" && !document.createElement("canvas").getContext("webgl2")) kind = "graphics";
+  console.error("Push-up counter:", kind, e?.cause || e);
+  [$("errTitle").textContent, $("errFix").textContent] = ERRORS[kind];
+  $("error").hidden = false;
+  $("start").textContent = "Try again";
+  if (kind === "insecure") {
+    $("start").hidden = true;
+    if (location.protocol === "http:") { $("secure").href = location.href.replace(/^http:/, "https:"); $("secure").hidden = false; }
+  }
+  $("error").scrollIntoView({ block: "nearest" });
+}
+
+/* =====================================================================
+   TRACKER: MediaPipe Pose Landmarker
+   ===================================================================== */
+let tracker = null, trackerJob = null, trackerParts = null, delegate = "GPU", attempt = 0, percent = 0;
+
+async function fetchModel(onProgress) {
+  const res = await fetch(MODEL_URL);
+  if (!res.ok) throw new Error(`Model download failed (${res.status})`);
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length; percent = Math.min(99, Math.round(got / total * 100)); onProgress();
+  }
+  const all = new Uint8Array(got);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return all;
+}
+async function createTracker(which) {
+  const { lib, files, model } = trackerParts;
+  const t = await lib.PoseLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetBuffer: model.slice(), delegate: which }, runningMode: "VIDEO", numPoses: 1
+  });
+  delegate = which;
+  return t;
+}
+async function loadTracker(onProgress) {
+  if (tracker) return;
+  try {
+    if (!trackerParts) {
+      const retry = attempt++ ? `?retry=${attempt}` : "";                     // browsers can remember a failed import
+      const [lib, model] = await Promise.all([import(`${MP_BASE}/vision_bundle.mjs${retry}`), fetchModel(onProgress)]);
+      trackerParts = { lib, model, files: await lib.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`) };
+    }
+    try { tracker = await createTracker("GPU"); }
+    catch (e) { console.warn("GPU tracking unavailable, using CPU.", e); tracker = await createTracker("CPU"); }
+  } catch (e) { throw new AppError("model", e); }
+}
+const withTimeout = (job, ms) => {
+  let id;
+  return Promise.race([job, new Promise((_, no) => { id = setTimeout(() => no(new AppError("model", new Error("Timed out"))), ms); })]).finally(() => clearTimeout(id));
+};
+async function useCpu() {                  // the GPU can also fail later, on the first frame or mid-set
+  if (delegate === "CPU") throw new AppError("tracking");
+  try { tracker?.close(); } catch {}
+  tracker = null;
+  try { tracker = await createTracker("CPU"); } catch (e) { throw new AppError("tracking", e); }
+}
+let lastStamp = 0;
+function detect() {
+  lastStamp = Math.max(lastStamp + 1, performance.now());                     // timestamps must always increase
+  const found = tracker.detectForVideo(video, lastStamp).landmarks[0];
+  const w = video.videoWidth, h = video.videoHeight;
+  return found ? found.map(p => ({
+    nx: p.x, ny: p.y, x: p.x * w, y: p.y * h, visibility: p.visibility,
+    inFrame: p.x > -0.02 && p.x < 1.02 && p.y > -0.02 && p.y < 1.02
+  })) : null;
+}
+
+/* =====================================================================
+   CAMERA
+   ===================================================================== */
+let stream = null, facing = "user";
+function stopCamera() {
+  stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  stream = null; video.srcObject = null;
+}
+async function openCamera(want, deviceId) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new AppError("unsupported");
+  stopCamera();                            // many phones can only run one camera at a time
+  const size = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, resizeMode: { ideal: "none" } };   // none: keep the camera's full view
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: deviceId ? { ...size, deviceId: { exact: deviceId } } : { ...size, facingMode: { ideal: want } } });
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) { stopCamera(); throw cameraError(e); }
+  const track = stream.getVideoTracks()[0], actual = track.getSettings?.().facingMode;
+  facing = actual === "environment" || actual === "user" ? actual : want;
+  mirrored = facing !== "environment";
+  video.classList.toggle("mirror", mirrored);
+  track.onended = () => { if (running) endSet(new AppError("stopped")); };
+  layout();
+}
+async function switchCamera() {
+  if (switching || !stream) return;
+  switching = true; $("flip").disabled = true;
+  const now = stream.getVideoTracks()[0].getSettings?.() || {}, before = facing;
+  try {
+    let id = null;
+    if (!now.facingMode) {                 // computers: step through the webcams instead
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+      id = cams.length > 1 ? cams[(cams.findIndex(c => c.deviceId === now.deviceId) + 1) % cams.length].deviceId : now.deviceId;
+    }
+    try { await openCamera(before === "user" && !id ? "environment" : "user", id); }
+    catch { if (running) await openCamera(before, now.deviceId); }            // go back to the one that worked
+    if (!running) stopCamera();            // Finish was tapped while switching
+    else if (stream.getVideoTracks()[0].getSettings?.().deviceId === now.deviceId && now.deviceId) notice = { text: "Only one camera found", until: performance.now() + 2500 };
+  } catch (e) { if (running) endSet(e); }
+  finally { counter?.lose(); pose = null; switching = false; $("flip").disabled = false; }
+}
+
+/* =====================================================================
+   A SET
+   ===================================================================== */
+let showProgress = () => {};
+let running = false, busy = false, switching = false, recovering = false, counter = null, reps = 0;
+let lastVideoTime = -1, nextDetect = 0, cost = 20, lastFrame = 0, wakeLock = null, notice = null, looping = false;
+
+async function keepAwake() {
+  if (!running || document.hidden || !("wakeLock" in navigator) || (wakeLock && !wakeLock.released)) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (running) wakeLock = lock; else lock.release();
+  } catch {}                               // for example in low power mode
+}
+
+async function start() {
+  if (busy || running) return;
+  busy = true;
+  wakeAudio();
+  $("error").hidden = true;
+  const button = $("start"), say = s => { button.textContent = s; };
+  button.disabled = true;
+  try {
+    if (!window.isSecureContext) throw new AppError("insecure");
+    say("Allow the camera");
+    let waiting = false;
+    const progress = showProgress = () => { if (waiting) say(percent && percent < 99 ? `Loading tracker ${percent}%` : "Getting tracker ready"); };
+    trackerJob ??= loadTracker(() => showProgress()).finally(() => { trackerJob = null; });
+    trackerJob.catch(() => {});            // reported below, once the camera question is settled
+    const job = trackerJob;
+    await openCamera(facing);
+    waiting = true; progress();
+    try { await withTimeout(job, LOAD_TIMEOUT_MS); } catch (e) { trackerJob = null; throw e; }
+    try { detect(); } catch (e) { console.warn("GPU tracking failed on the first frame, using CPU.", e); await useCpu(); detect(); }
+    if (!stream || stream.getVideoTracks()[0].readyState === "ended") throw new AppError("stopped");
+    beginSet();
+  } catch (e) { stopCamera(); showError(e instanceof AppError ? e : new AppError("tracking", e)); }
+  finally {
+    busy = false; button.disabled = false;
+    if ($("error").hidden) say("Start");
+  }
+}
+
+function setCount(n) {
+  reps = n; colors = heat(Math.max(1, n));
+  setText($("count"), n);
+  $("count").style.setProperty("--digits", String(n).length);
+  const root = document.documentElement.style;
+  root.setProperty("--heat", `rgb(${colors.edge})`); root.setProperty("--deep", `rgb(${colors.deep})`);
+  root.setProperty("--power", colors.power.toFixed(2));
+  fillSegments($("charge"), BIG_BLAST_EVERY, n ? (n - 1) % BIG_BLAST_EVERY + 1 : 0);
+}
+
+function beginSet() {
+  running = true; counter = createCounter(); pose = null; view = null; notice = null;
+  setCount(0); showLog();
+  $("home").hidden = true; $("live").inert = false;
+  lastVideoTime = -1; nextDetect = 0; cost = 20;
+  layout(); keepAwake();
+  if (!looping) { looping = true; lastFrame = performance.now(); requestAnimationFrame(tick); }
+}
+
+function endSet(error) {
+  if (!running) return;
+  running = false;
+  stopCamera();
+  wakeLock?.release().catch(() => {}); wakeLock = null;
+  pose = null; view = null; rings = []; sparks = []; glows = []; rays = []; embers = []; dirty = true;
+  const { bottom, top } = counter.range(), note = $("setNote");
+  $("title").textContent = "Set done";
+  $("setTotal").textContent = reps;
+  note.innerHTML = bottom === null ? reps ? "" : "No full push-up was seen. Check that your shoulders, hips and ankles are all in view, and that you're side-on."
+    : `Typical elbow angle: <b>${bottom}\u00b0</b> at the bottom (counts below ${DOWN_ANGLE}\u00b0)` + (top === null ? "." : `, <b>${top}\u00b0</b> at the top (counts past ${UP_ANGLE}\u00b0).`);
+  $("athlete").style.display = "none"; $("setTotal").hidden = false; note.hidden = !note.textContent;
+  $("live").inert = true; $("home").hidden = false; $("home").scrollTop = 0;
+  $("start").textContent = "Start";
+  showLog();
+  if (error) showError(error);
+  $("start").focus({ preventScroll: true });
+}
+
+function onRep(now) {
+  setCount(reps + 1);
+  const mid = ids => ({ nx: (pose[ids[0]].nx + pose[ids[1]].nx) / 2, ny: (pose[ids[0]].ny + pose[ids[1]].ny) / 2 });
+  const s = mid(L.shoulder), h = mid(L.hip), chest = { nx: s.nx * 0.82 + h.nx * 0.18, ny: s.ny * 0.82 + h.ny * 0.18 };
+  punch(reps);
+  explode(sx(chest), sy(chest), reps, now);
+  const big = reps % BIG_BLAST_EVERY === 0;
+  slam(big);
+  if (big) stamp(reps);
+  saveRep();
+}
+
+function track(now) {
+  const began = performance.now();
+  try { pose = detect(); }
+  catch (e) {
+    console.warn("Tracking failed, restarting on CPU.", e);
+    recovering = true; pose = null; counter.lose();
+    useCpu().catch(err => endSet(err)).finally(() => { recovering = false; });
+    return;
+  }
+  cost += (performance.now() - began - cost) * 0.2;
+  // Leave the phone time to draw between detections so effects stay smooth.
+  nextDetect = now + Math.max(1000 / MAX_TRACKING_FPS - 4, cost * 1.5);
+  view = counter.update(pose, performance.now());
+  if (view.counted) onRep(performance.now());
+  if ($("cue").textContent !== view.cue) {
+    setText($("cue"), view.cue);
+    $("cue").dataset.s = !view.ok ? "" : view.cue === "Push up" ? "up" : "down";
+    if (!calm.matches) $("cue").animate([{ transform: "scale(1.16)" }, { transform: "none" }], { duration: 140, easing: "ease-out" });
+  }
+  stage.classList.toggle("locked", view.ok);
+  setText($("hint"), notice && now < notice.until ? notice.text : view.hint);
+  const depth = view.ok ? clamp((UP_ANGLE - view.angle) / (UP_ANGLE - DOWN_ANGLE), 0, 1) : 0;
+  $("depthfill").style.transform = `translateX(${(depth * 100 - 100).toFixed(1)}%)`;
+  $("depth").classList.toggle("deep", depth >= 1);
+  dirty = true;
+}
+
+function tick(now) {
+  if (!running) { ctx.clearRect(0, 0, W, H); looping = false; return; }
+  requestAnimationFrame(tick);
+  if (tracker && !recovering && !switching && video.readyState >= 2 && video.currentTime !== lastVideoTime && now >= nextDetect) {
+    lastVideoTime = video.currentTime;
+    track(now);
+    if (!running) return;
+  }
+  addEmbers(performance.now());
+  const active = rings.length || sparks.length || glows.length || rays.length || embers.length;
+  const t = performance.now(), dt = Math.min(0.05, (t - lastFrame) / 1000);
+  lastFrame = t;
+  if (!active && !dirty) return;
+  dirty = !!active;                        // one more frame to wipe the last sparks
+  ctx.clearRect(0, 0, W, H);
+  drawSkeleton();
+  if (active) drawEffects(t, dt);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  showLog();
+  if (!running) return;
+  counter.lose(); keepAwake();
+  if (audio && audio.state !== "running") audio.resume().catch(() => {});
+  if (stream && !switching) video.play().catch(() => {});
+});
+$("start").onclick = start;
+$("finish").onclick = () => endSet();
+$("flip").onclick = switchCamera;
+addEventListener("pagehide", () => { if (running) endSet(); });
+
+$("streaks").innerHTML = Array.from({ length: 44 }, (_, i) => {   // sparks behind the start-screen athlete
+  const a = i * 2.39996, r = 66 + (i * 47) % 105, len = 7 + (i * 13) % 22, at = d => `${(262 + Math.cos(a) * d).toFixed(1)} ${(150 + Math.sin(a) * d).toFixed(1)}`;
+  return `<path d="M${at(r)}L${at(r + len)}" stroke-width="${1.2 + i % 3}" opacity="${(1.1 - r / 200).toFixed(2)}"/>`;
+}).join("");
+setCount(0); showMute(); showLog(); layout();
+if (!window.isSecureContext) showError(new AppError("insecure"));
+</script>
+</body>
+</html>
